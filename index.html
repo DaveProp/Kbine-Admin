@@ -118,7 +118,7 @@ table.dt input[type=checkbox]{width:18px;height:18px;padding:0}
 .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap}
 .top b{font-size:1rem}
 .badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.76rem;font-weight:800}
-.st-paid_declared{background:var(--osoft);color:var(--orange)}.st-delivered{background:var(--soft);color:var(--green)}.st-rejected{background:var(--dsoft);color:var(--danger)}.st-verified{background:var(--bsoft);color:var(--blue)}
+.st-paid_declared{background:var(--osoft);color:var(--orange)}.st-delivered{background:var(--soft);color:var(--green)}.st-rejected{background:var(--dsoft);color:var(--danger)}.st-verified{background:var(--bsoft);color:var(--blue)}.st-awaiting_proof{background:var(--surface2);color:var(--muted);border:1px solid var(--line)}
 .age{display:inline-block;font-size:.74rem;font-weight:800;padding:1px 8px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);color:var(--muted)}
 .age.warn{background:var(--osoft);color:var(--orange);border-color:transparent}.age.late{background:var(--dsoft);color:var(--danger);border-color:transparent}
 .opdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
@@ -226,7 +226,7 @@ pre.report{white-space:pre-wrap;word-break:break-word;background:var(--surface2)
     <!-- Commandes -->
     <div id="tab-orders" hidden>
       <div class="bar">
-        <select id="fStatus"><option value="todo" selected>À traiter</option><option value="paid_declared">À vérifier</option><option value="verified">Vérifiées (à livrer)</option><option value="delivered">Livrées</option><option value="rejected">Refusées</option><option value="all">Tous les statuts</option></select>
+        <select id="fStatus"><option value="todo" selected>À traiter</option><option value="paid_declared">À vérifier</option><option value="verified">Vérifiées (à livrer)</option><option value="delivered">Livrées</option><option value="rejected">Refusées</option><option value="awaiting_proof" id="optGhost">Non finalisées</option><option value="all">Tous les statuts</option></select>
         <select id="fOp"><option value="all">Tous réseaux</option><option value="orange">Orange</option><option value="mtn">MTN</option><option value="moov">Moov</option></select>
         <select id="fKind"><option value="all">Tous types</option><option value="sub">Souscriptions</option><option value="tf">Transferts</option></select>
         <select id="fSort"><option value="new">Plus récentes</option><option value="old">Plus anciennes</option><option value="high">Montant ↓</option><option value="low">Montant ↑</option></select>
@@ -311,7 +311,7 @@ function fd(d){return String(d.getDate()).padStart(2,"0")+"/"+String(d.getMonth(
 function toast(t){var e=document.createElement("div");e.className="toast";e.textContent=t;document.body.appendChild(e);setTimeout(function(){e.remove()},1800)}
 function short(n){n=Math.round(n);if(n>=1e6)return (n/1e6).toFixed(1).replace(".0","")+"M";if(n>=1e3)return (n/1e3).toFixed(n>=1e4?0:1).replace(".0","")+"k";return String(n)}
 function sum(a,k){return a.reduce(function(s,o){return s+(+o[k]||0)},0)}
-var OPN={orange:"Orange",mtn:"MTN",moov:"Moov"}, STN={paid_declared:"À vérifier",verified:"Vérifiée",delivered:"Livrée",rejected:"Refusée"};
+var OPN={orange:"Orange",mtn:"MTN",moov:"Moov"}, STN={awaiting_proof:"Non finalisée",paid_declared:"À vérifier",verified:"Vérifiée",delivered:"Livrée",rejected:"Refusée"};
 var OPC={orange:"#f07d00",mtn:"#f2c200",moov:"#1b6fd1"}, STC={paid_declared:"#f07d00",verified:"#1b5fa8",delivered:"#1d8a3c",rejected:"#b3261e"};
 var TITLES={dash:["Tableau de bord","Vue d'ensemble de l'activité"],orders:["Commandes","Traitez, vérifiez et livrez"],clients:["Clients","Fichier clients et fidélité"],prices:["Prix et frais","Catalogue et règles de frais"],db:["Base de données","Explorer, exporter et sauvegarder les tables"],fin:["Finances","Caisse, dépenses, bénéfice et soldes"],tools:["Outils","Numéros bloqués, codes promo et administrateurs"]};
 
@@ -334,7 +334,7 @@ if(!window.supabase || !cfg.url || /VOTRE-/.test(cfg.url)){
   return;
 }
 var sb = window.supabase.createClient(cfg.url,cfg.key);
-var orders=[], overrides={}, settings={}, catalog=null, curTab="dash", knownIds=null, alertList=[], tick=0, lastSync=null;
+var orders=[], unfinished=[], allRows=[], overrides={}, settings={}, catalog=null, curTab="dash", knownIds=null, alertList=[], tick=0, lastSync=null;
 var range=30, view="cards", limit=30, selected={};
 
 /* ---------- Infobulle des graphiques ---------- */
@@ -361,6 +361,22 @@ function deliveredMsg(o){
 }
 function waLink(o){ var n=waNum(o.phone); return n?"https://wa.me/"+n+"?text="+encodeURIComponent(deliveredMsg(o)):"" }
 function waBtn(o){ var l=waLink(o); return l?'<a class="btn wa s" target="_blank" rel="noopener" href="'+esc(l)+'">Prévenir le client</a>':'' }
+function baseRef(o){ return String(o.ref||"").replace(/-P$/,"") }
+function siteBase(){ var b=String(cfg.siteUrl||""); if(b&&!/VOTRE-/.test(b)) return b.replace(/\/?$/,"/"); return "" }
+function relanceMsg(o){
+  var n=cname(o), t="Bonjour"+(n?" "+n:"")+", ici K-Bine CI 👋\nVous avez commencé une commande : "+(o.item_name||"")+" ("+fmt(o.total)+").\nNous n'avons pas reçu la confirmation de votre paiement.\n";
+  t+="• Si vous avez déjà payé avec Wave : envoyez-nous ici la capture d'écran de votre reçu et nous livrons tout de suite.\n";
+  t+="• Sinon, vous pouvez terminer votre commande"+(siteBase()?" sur "+siteBase():" sur notre site")+"\n";
+  return t+"Réf. "+baseRef(o)+"\nMerci !";
+}
+function relanceBtn(o){ var n=waNum(o.phone); return n?'<a class="btn wa s" target="_blank" rel="noopener" href="https://wa.me/'+n+'?text='+encodeURIComponent(relanceMsg(o))+'">Relancer sur WhatsApp</a>':'' }
+function isGhost(o,real){
+  var b=baseRef(o), t=new Date(o.created_at).getTime();
+  return real.some(function(x){
+    if(x.ref===b) return true;
+    return x.phone===o.phone && x.kind===o.kind && (x.dest_phone||"")===(o.dest_phone||"") && Number(x.total)===Number(o.total) && new Date(x.created_at).getTime()>=t;
+  });
+}
 function promptNotify(o){
   var l=waLink(o);
   if(!l){ toast("Pas de numéro pour prévenir le client"); return }
@@ -477,7 +493,7 @@ function detectNew(){
   var fresh=[];
   if(knownIds===null) knownIds={};
   else orders.forEach(function(o){ if(!knownIds[o.id]&&o.status==="paid_declared") fresh.push(o) });
-  orders.forEach(function(o){ knownIds[o.id]=1 });
+  allRows.forEach(function(o){ knownIds[o.id]=1 });
   if(fresh.length) raiseAlert(fresh);
 }
 async function pollNew(){
@@ -527,8 +543,11 @@ function showApp(){ $("loginView").hidden=true; $("appView").hidden=false; apply
 async function loadOrders(){
   var r = await sb.from("orders").select("*").order("created_at",{ascending:false}).limit(2000);
   if(r.error){ toast("Erreur de chargement"); return }
-  orders = r.data||[];
-  var ids={}; orders.forEach(function(o){ids[o.id]=1}); Object.keys(selected).forEach(function(k){ if(!ids[k]) delete selected[k] });
+  allRows = r.data||[];
+  orders = allRows.filter(function(o){ return o.status!=="awaiting_proof" });
+  unfinished = allRows.filter(function(o){ return o.status==="awaiting_proof" && !isGhost(o,orders) });
+  $("optGhost").textContent = "Non finalisées"+(unfinished.length?" ("+unfinished.length+")":"");
+  var ids={}; allRows.forEach(function(o){ids[o.id]=1}); Object.keys(selected).forEach(function(k){ if(!ids[k]) delete selected[k] });
   var p = orders.filter(isTodo).length;
   $("pendN").textContent=p; $("pendN").hidden=!p;
   lastSync=new Date(); paintSync();
@@ -735,7 +754,7 @@ $("tab-dash").addEventListener("click",function(e){
 function filtered(){
   var s=$("fStatus").value, op=$("fOp").value, kd=$("fKind").value, q=$("fQ").value.trim().toLowerCase();
   var f=$("fFrom").value?new Date($("fFrom").value+"T00:00:00"):null, t=$("fTo").value?new Date($("fTo").value+"T23:59:59"):null;
-  var l=orders.filter(function(o){
+  var l=(s==="awaiting_proof"?unfinished:orders).filter(function(o){
     if(s==="todo"){ if(!isTodo(o)) return false } else if(s!=="all"&&o.status!==s) return false;
     if(op!=="all"&&o.operator!==op) return false;
     if(kd==="tf"&&o.kind!=="tf") return false;
@@ -750,7 +769,29 @@ function filtered(){
   else if(so==="low") l.sort(function(a,b){return (a.total||0)-(b.total||0)});
   return l;
 }
+function ghostCardHtml(o){
+  var tf=o.kind==="tf";
+  return '<div class="card order" data-id="'+o.id+'">'+
+    '<div class="top"><div><b>'+esc(o.item_name)+'</b><div class="note">'+esc(baseRef(o))+' · '+esc(fdate(o.created_at))+'</div></div>'+
+    '<div style="text-align:right"><span class="badge st-awaiting_proof">'+STN.awaiting_proof+'</span><div><b>'+fmt(o.total)+'</b></div></div></div>'+
+    '<div class="kv">'+
+      (cname(o)?'<div><span>Client</span> <b>'+esc(cname(o))+'</b></div>':'')+
+      (orderBlocked(o)?'<div><span class="neg">🚫 Numéro bloqué</span></div>':'')+
+      '<div><span>Réseau</span> <i class="opdot" style="background:'+(OPC[o.operator]||"#999")+'"></i>'+esc(OPN[o.operator]||o.operator)+'</div>'+
+      (o.category?'<div><span>Catégorie</span> '+esc(o.category)+'</div>':'')+
+      (tf?'<div><span>Bénéficiaire</span> <b>'+esc(o.dest_phone)+'</b></div><div><span>Expéditeur</span> '+esc(o.phone)+'</div>'
+         :'<div><span>Numéro à recharger</span> <b>'+esc(o.phone)+'</b></div>')+
+      '<div><span>Prix / frais</span> '+fmt(o.amount)+' / '+fmt(o.fee)+'</div>'+
+      (o.email?'<div><span>Email</span> '+esc(o.email)+'</div>':'')+
+    '</div>'+
+    '<div class="note">Le client a lancé le paiement Wave mais n\'a pas déclaré son paiement : vérifiez dans votre application Wave. Si le paiement est bien arrivé, touchez « Paiement reçu ».</div>'+
+    '<div class="row">'+relanceBtn(o)+'<button class="btn o s" data-act="verified">Paiement reçu</button><button class="btn g s" data-act="copy">Copier le n°</button>'+
+      '<button class="btn d s" data-act="block">'+(orderBlocked(o)?'Débloquer le n°':'Bloquer le n°')+'</button>'+
+      (myRole==="staff"?'':'<button class="btn d s" data-act="del">Supprimer</button>')+
+    '</div></div>';
+}
 function cardHtml(o){
+  if(o.status==="awaiting_proof") return ghostCardHtml(o);
   var tf=o.kind==="tf";
   return '<div class="card order" data-id="'+o.id+'">'+
     '<div class="top"><div><b>'+esc(o.item_name)+'</b><div class="note">'+esc(o.ref)+' · '+esc(fdate(o.created_at))+' '+ageHtml(o)+'</div></div>'+
@@ -783,15 +824,16 @@ function tableHtml(list){
   var all=list.length&&list.every(function(o){return selected[o.id]});
   return '<div class="card flat"><div class="tablewrap"><table class="dt"><thead><tr><th><input type="checkbox" id="selAll" aria-label="Tout sélectionner"'+(all?" checked":"")+'></th><th>Réf.</th><th>Date</th><th>Client</th><th>Forfait</th><th>Réseau</th><th>Numéro</th><th class="r">Total</th><th>Statut</th><th></th></tr></thead><tbody>'+
   list.map(function(o){
-    var tf=o.kind==="tf", q=o.status==="paid_declared"?'<button class="btn o s" data-act="verified">Vérifier</button>':o.status==="verified"?'<button class="btn s" data-act="delivered">Livrer</button>':o.status==="delivered"?waBtn(o):'';
-    return '<tr data-id="'+o.id+'"><td><input type="checkbox" data-sel '+(selected[o.id]?"checked":"")+' aria-label="Sélectionner"></td><td>'+esc(o.ref)+'</td><td>'+esc(fdate(o.created_at))+' '+ageHtml(o)+'</td><td>'+esc(cname(o)||"—")+'</td><td class="cut">'+esc(o.item_name)+(tf?' <span class="chip">transfert</span>':'')+'</td><td><i class="opdot" style="background:'+(OPC[o.operator]||"#999")+'"></i>'+esc(OPN[o.operator]||o.operator)+'</td><td>'+esc(tf?o.dest_phone:o.phone)+'</td><td class="r"><b>'+fmt(o.total)+'</b></td><td><span class="badge st-'+o.status+'">'+STN[o.status]+'</span></td><td>'+q+'</td></tr>';
+    var tf=o.kind==="tf", q=o.status==="awaiting_proof"?relanceBtn(o):o.status==="paid_declared"?'<button class="btn o s" data-act="verified">Vérifier</button>':o.status==="verified"?'<button class="btn s" data-act="delivered">Livrer</button>':o.status==="delivered"?waBtn(o):'';
+    return '<tr data-id="'+o.id+'"><td><input type="checkbox" data-sel '+(selected[o.id]?"checked":"")+' aria-label="Sélectionner"></td><td>'+esc(baseRef(o))+'</td><td>'+esc(fdate(o.created_at))+' '+ageHtml(o)+'</td><td>'+esc(cname(o)||"—")+'</td><td class="cut">'+esc(o.item_name)+(tf?' <span class="chip">transfert</span>':'')+'</td><td><i class="opdot" style="background:'+(OPC[o.operator]||"#999")+'"></i>'+esc(OPN[o.operator]||o.operator)+'</td><td>'+esc(tf?o.dest_phone:o.phone)+'</td><td class="r"><b>'+fmt(o.total)+'</b></td><td><span class="badge st-'+o.status+'">'+STN[o.status]+'</span></td><td>'+q+'</td></tr>';
   }).join("")+'</tbody></table></div></div>';
 }
 function renderOrders(){
   var all=filtered(), list=all.slice(0,limit);
   $("ordCount").innerHTML='<b>'+all.length+'</b> commande(s) · total <b>'+fmt(sum(all,"total"))+'</b> · frais <b>'+fmt(sum(all,"fee"))+'</b>';
-  if(!all.length){ $("orderList").innerHTML='<div class="card note">Aucune commande pour ce filtre.</div>'; renderBulk(); return }
-  var h=view==="table"?tableHtml(list):list.map(cardHtml).join("");
+  var gh=($("fStatus").value==="todo"&&unfinished.length)?'<div class="alertbox"><div><b>'+unfinished.length+' commande'+(unfinished.length>1?'s':'')+' non finalisée'+(unfinished.length>1?'s':'')+'</b> : le client a ouvert Wave mais n\'a pas déclaré son paiement.</div><button class="btn o s" type="button" data-ghost>Voir</button></div>':'';
+  if(!all.length){ $("orderList").innerHTML=gh+'<div class="card note">Aucune commande pour ce filtre.</div>'; renderBulk(); return }
+  var h=gh+(view==="table"?tableHtml(list):list.map(cardHtml).join(""));
   if(all.length>limit) h+='<p style="text-align:center"><button class="btn g" data-more type="button">Afficher plus ('+(all.length-limit)+')</button></p>';
   $("orderList").innerHTML=h; renderBulk(); updateAges();
 }
@@ -822,7 +864,7 @@ $("orderList").addEventListener("change",function(e){
   if(t.id==="selAll"){ filtered().slice(0,limit).forEach(function(o){ if(t.checked) selected[o.id]=1; else delete selected[o.id] }); renderOrders(); return }
   if(t.matches&&t.matches("input[data-sel]")){ var id=t.closest("tr").dataset.id; if(t.checked) selected[id]=1; else delete selected[id]; renderBulk() }
 });
-function findOrder(id){ return orders.filter(function(x){return x.id===id})[0] }
+function findOrder(id){ return allRows.filter(function(x){return x.id===id})[0] }
 function openDetail(id){ var o=findOrder(id); if(!o) return; openModal(cardHtml(o)+'<div class="row"><button class="btn g s" data-close type="button">Fermer</button></div>'); updateAges() }
 async function onAct(e){
   var b=e.target.closest("button[data-act]"); if(!b) return;
@@ -844,6 +886,7 @@ async function onAct(e){
   toast(STN[a]); stepVoice(a); if(inModal) $("modal").hidden=true; await loadOrders(); if(a==="delivered") promptNotify(o);
 }
 $("orderList").addEventListener("click",function(e){
+  if(e.target.closest("[data-ghost]")){ $("fStatus").value="awaiting_proof"; resetOrders(); window.scrollTo(0,0); return }
   if(e.target.closest("[data-more]")){ limit+=30; renderOrders(); return }
   if(e.target.closest("button[data-act]")){ onAct(e); return }
   if(e.target.closest("a,input,label,textarea,button")) return;
